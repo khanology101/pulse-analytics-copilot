@@ -22,14 +22,9 @@ SAMPLE_ROWS = 5
 MAX_SUBQUESTIONS = 6
 
 
-# ---------------------------------------------------------------------------
 # LLM setup
-# ---------------------------------------------------------------------------
 
 def _get_llm(temperature: float = 0.0, streaming: bool = False) -> ChatGroq:
-    # Read env vars at call time, not import time — a module-level constant
-    # would freeze in whatever GROQ_MODEL was set (or unset) before this
-    # module was first imported, ignoring any later load_dotenv() call.
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY environment variable is not set")
@@ -96,8 +91,6 @@ def _strip_fences(text: str) -> str:
 
 def _strip_code_fences(text: str) -> str:
     text = _strip_fences(text)
-    # The model is instructed to return one line, but take the first
-    # non-empty line anyway in case it adds stray commentary.
     for line in text.splitlines():
         line = line.strip()
         if line:
@@ -194,19 +187,7 @@ def split_into_subquestions(df: pd.DataFrame, question: str) -> list[str]:
     return items[:MAX_SUBQUESTIONS]
 
 
-# ---------------------------------------------------------------------------
 # Safety: AST allow-listing + sandboxed execution
-#
-# The LLM output is untrusted input. Two independent layers protect execution:
-#   1. `_validate_ast` parses the expression and rejects anything outside a
-#      small allow-list of node types, identifiers, and attribute names —
-#      this blocks dunder access, imports, and known-dangerous methods
-#      (eval/exec/to_csv/read_csv/os/...) before any code runs.
-#   2. `safe_execute` runs the validated expression with `__builtins__`
-#      replaced by a tiny whitelist and a namespace exposing only
-#      `df`, `pd`, `np` — so even a node type we failed to anticipate has
-#      nothing dangerous reachable by name.
-# ---------------------------------------------------------------------------
 
 _ALLOWED_NAMES = {"df", "pd", "np"}
 _ALLOWED_BUILTIN_CALLS = {
