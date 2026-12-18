@@ -15,6 +15,7 @@ AI-powered business analytics copilot. Upload any CSV, ask a question in plain E
 
 - **Eight chart types, auto-selected from the shape of the query result**: bar, grouped bar, line, donut, histogram, scatter, box plot, and correlation heatmap. A chart type named explicitly in the question (e.g. "...as a pie chart") overrides the auto-pick when the data supports it.
 - **Multi-chart dashboards**: a compound question ("give me a complete workforce analysis: attrition by department, salary distribution, and a correlation heatmap") is split into standalone sub-questions, each executed and charted independently and laid out in a grid, with one insight covering all of them. If one part fails, the rest still render.
+- **Data-aware suggestions**: after upload, PULSE proposes starter questions built from your actual columns; one click runs them.
 - **Transparent queries**: every chart has a "Pandas query" expander showing the exact code that produced it.
 - **Uploads up to 200 MB** (`maxUploadSize` in `.streamlit/config.toml`).
 - **Sandboxed query execution**: see [Safety](#safety) below.
@@ -26,8 +27,10 @@ AI-powered business analytics copilot. Upload any CSV, ask a question in plain E
 ├── agent.py              # NL -> pandas codegen, question splitting, AST-sandboxed execution, insight streaming
 ├── charter.py            # Result -> themed Plotly figure, chart-type auto-selection
 ├── requirements.txt
+├── assets/
+│   └── pulse.css         # Custom styling layered on the Streamlit theme
 └── .streamlit/
-    └── config.toml       # Dark theme + upload limit
+    └── config.toml       # Theme colors/fonts + upload limit
 ```
 
 ## Running locally

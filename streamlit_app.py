@@ -6,9 +6,11 @@ Run locally with:  streamlit run streamlit_app.py
 """
 from __future__ import annotations
 
+import html
 import io
 import logging
 import os
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -22,11 +24,15 @@ MAX_COLUMNS = 200
 MAX_QUESTION_CHARS = 500
 CSV_ENCODINGS = ("utf-8", "utf-8-sig", "cp1252", "latin-1")
 DATETIME_SNIFF_ROWS = 200
+CSS_PATH = Path(__file__).parent / "assets" / "pulse.css"
+USER_AVATAR = ":material/person:"
+ASSISTANT_AVATAR = ":material/insights:"
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("pulse")
 
-st.set_page_config(page_title="PULSE", page_icon="📈", layout="wide")
+st.set_page_config(page_title="PULSE · Analytics Copilot", page_icon="📈", layout="wide")
+st.markdown(f"<style>{CSS_PATH.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
 
 
 # Config: GROQ_API_KEY / GROQ_MODEL come from the environment, a local .env
@@ -135,50 +141,69 @@ def answer_part(df: pd.DataFrame, question: str) -> dict[str, Any]:
     return part
 
 
+
+
+# Rendering
+
 def render_part(part: dict[str, Any], show_label: bool, key: str) -> None:
-    if show_label:
-        st.markdown(f"**{part['label']}**")
-    if "error" in part:
-        st.warning(part["error"])
-    else:
-        st.plotly_chart(part["figure"], theme=None, key=key, config={"displaylogo": False})
-    if part.get("code"):
-        with st.expander("Pandas query"):
-            st.code(part["code"], language="python")
+    with st.container(key=f"part-{key}"):
+        if show_label:
+            st.markdown(f'<div class="pulse-label">{html.escape(part["label"])}</div>', unsafe_allow_html=True)
+        if "error" in part:
+            st.warning(part["error"], icon=":material/error:")
+        else:
+            st.plotly_chart(part["figure"], theme=None, key=f"chart-{key}", config={"displaylogo": False})
+        if part.get("code"):
+            with st.expander("Pandas query", icon=":material/code:"):
+                st.code(part["code"], language="python")
 
 
 def chart_slots(n: int) -> list:
-    """One container per chart: full width for a single chart, a 2-column grid otherwise."""
+    """One slot per chart: full width for a single chart, a 2-column grid otherwise."""
     if n == 1:
         return [st.container()]
     slots = []
     for row_start in range(0, n, 2):
-        cols = st.columns(2)
+        cols = st.columns(2, gap="medium")
         slots.extend(cols[: min(2, n - row_start)])
     return slots
 
 
+def render_question(question: str) -> None:
+    with st.chat_message("user", avatar=USER_AVATAR):
+        st.markdown(f'<div class="pulse-q">{html.escape(question)}</div>', unsafe_allow_html=True)
+
+
+def escape_markdown(text: str) -> str:
+    """Insights are full of "$85K" and "~31%": unescaped, Streamlit's markdown
+    turns text between two $ into LaTeX and between two ~ into strikethrough."""
+    return text.replace("$", r"\$").replace("~", r"\~")
+
+
+def insight_box(key: str):
+    box = st.container(key=f"insight-{key}")
+    box.markdown('<div class="pulse-insight-label">✦ Insight</div>', unsafe_allow_html=True)
+    return box
+
+
 def render_message(msg: dict[str, Any], msg_index: int) -> None:
-    with st.chat_message("user"):
-        st.markdown(msg["question"])
-    with st.chat_message("assistant"):
+    render_question(msg["question"])
+    with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
         parts = msg["parts"]
         for i, (slot, part) in enumerate(zip(chart_slots(len(parts)), parts)):
             with slot:
-                render_part(part, show_label=len(parts) > 1, key=f"chart-{msg_index}-{i}")
+                render_part(part, show_label=len(parts) > 1, key=f"{msg_index}-{i}")
         if msg.get("error"):
-            st.error(msg["error"])
+            st.error(msg["error"], icon=":material/error:")
         elif msg.get("insight"):
-            st.info(msg["insight"], icon="💡")
+            insight_box(str(msg_index)).markdown(msg["insight"])
 
 
 def run_query(df: pd.DataFrame, question: str, msg_index: int) -> dict[str, Any]:
     msg: dict[str, Any] = {"question": question, "parts": [], "insight": "", "error": None}
+    render_question(question)
 
-    with st.chat_message("user"):
-        st.markdown(question)
-
-    with st.chat_message("assistant"):
+    with st.chat_message("assistant", avatar=ASSISTANT_AVATAR):
         with st.spinner("Planning the analysis..."):
             subquestions = agent.split_into_subquestions(df, question)
         # A single-item split may have been lightly reworded by the LLM; keep the
@@ -191,22 +216,23 @@ def run_query(df: pd.DataFrame, question: str, msg_index: int) -> dict[str, Any]
             with slot:
                 with st.spinner(f"Working on: {subq}" if multi else "Querying your data..."):
                     part = answer_part(df, subq)
-                render_part(part, show_label=multi, key=f"chart-{msg_index}-{i}")
+                render_part(part, show_label=multi, key=f"{msg_index}-{i}")
             msg["parts"].append(part)
 
         labeled_results = [(p["label"], p["result"]) for p in msg["parts"] if "result" in p]
         if not labeled_results:
             msg["error"] = "That didn't compute. Try rephrasing your question."
-            st.error(msg["error"])
+            st.error(msg["error"], icon=":material/error:")
             return msg
 
+        box = insight_box(str(msg_index))
         try:
-            with st.container(border=True):
-                st.caption("💡 Insight")
-                msg["insight"] = st.write_stream(agent.stream_insight(question, labeled_results))
+            with box:
+                tokens = agent.stream_insight(question, labeled_results)
+                msg["insight"] = st.write_stream(escape_markdown(t) for t in tokens)
         except Exception:
             logger.exception("Insight streaming failed")
-            st.caption("Couldn't generate an insight this time; the charts above are still valid.")
+            box.caption("Couldn't generate an insight this time; the charts above are still valid.")
 
     # Results are only needed for the insight; don't keep whole frames in session state.
     for part in msg["parts"]:
@@ -214,69 +240,159 @@ def run_query(df: pd.DataFrame, question: str, msg_index: int) -> dict[str, Any]
     return msg
 
 
+def column_kinds(df: pd.DataFrame) -> tuple[list[str], list[str], list[str]]:
+    """Numeric, categorical and datetime columns, ignoring ID-like columns."""
+    def id_like(col: str) -> bool:
+        name = col.lower()
+        return name == "id" or name.endswith(("_id", " id")) or df[col].nunique() == len(df)
+
+    numeric = [c for c in df.select_dtypes("number").columns if not id_like(c)]
+    dates = list(df.select_dtypes("datetime").columns)
+    categorical = [
+        c for c in df.columns
+        if c not in numeric and c not in dates and not id_like(c) and 1 < df[c].nunique() <= 30
+    ]
+    categorical.sort(key=lambda c: df[c].nunique())
+    return numeric, categorical, dates
+
+
+def suggested_questions(df: pd.DataFrame) -> list[str]:
+    numeric, categorical, dates = column_kinds(df)
+    ideas = []
+    # categorical is sorted by cardinality: the richest one makes a better bar
+    # chart, the smallest one a better pie.
+    if numeric and categorical:
+        ideas.append(f"Average {numeric[0]} by {categorical[-1]}")
+    if numeric:
+        ideas.append(f"Distribution of {numeric[0]}")
+    if dates and numeric:
+        ideas.append(f"Trend of {numeric[0]} over time")
+    if categorical:
+        ideas.append(f"Share of records by {categorical[0]} as a pie chart")
+    if len(numeric) >= 3:
+        ideas.append("Correlation heatmap of all numeric columns")
+    if len(ideas) >= 3:
+        ideas.append("Give me a full overview: " + ", ".join(i[0].lower() + i[1:] for i in ideas[:3]))
+    return ideas[:4]
+
+
+def ask(question: str) -> None:
+    st.session_state.pending_question = question
+
+
+def reset_file() -> None:
+    st.session_state.update(df=None, filename=None, messages=[], upload_error=None)
+
+
+def header(df: pd.DataFrame | None) -> None:
+    pill = ""
+    if df is not None:
+        pill = (
+            f'<span class="pulse-pill"><span class="pulse-dot"></span>'
+            f'{html.escape(st.session_state.filename)} · {len(df):,} rows</span>'
+        )
+    st.markdown(
+        f'<div class="pulse-header"><span class="pulse-mark">PULSE</span>'
+        f'<span class="pulse-tag">BUSINESS ANALYTICS COPILOT</span>{pill}</div>',
+        unsafe_allow_html=True,
+    )
+
+
 # Page
 
-st.session_state.setdefault("messages", [])
-st.session_state.setdefault("df", None)
-st.session_state.setdefault("file_id", None)
+for key, default in {"messages": [], "df": None, "filename": None, "upload_error": None}.items():
+    st.session_state.setdefault(key, default)
+df: pd.DataFrame | None = st.session_state.df
 
-with st.sidebar:
-    st.title("📈 PULSE")
-    st.caption("AI business analytics copilot")
-
-    uploaded = st.file_uploader("Upload a CSV", type=["csv"])
-    if uploaded is None:
-        st.session_state.update(df=None, file_id=None, messages=[])
-    elif uploaded.file_id != st.session_state.file_id:
-        with st.spinner("Processing file..."):
-            try:
-                st.session_state.df = parse_csv(uploaded.getvalue())
-                st.session_state.filename = uploaded.name
-            except CsvError as exc:
-                st.session_state.df = None
-                st.error(str(exc))
-        st.session_state.file_id = uploaded.file_id
-        st.session_state.messages = []
-
-    df: pd.DataFrame | None = st.session_state.df
-    if df is not None:
-        st.success(f"**{st.session_state.filename}**  \n{len(df):,} rows × {df.shape[1]} columns")
-        with st.expander("Columns"):
-            st.dataframe(
-                pd.DataFrame({"column": df.columns, "type": df.dtypes.astype(str).values}),
-                hide_index=True,
-            )
-        if st.session_state.messages and st.button("Clear chat", width="stretch"):
-            st.session_state.messages = []
-            st.rerun()
+header(df)
 
 if not os.getenv("GROQ_API_KEY"):
     st.error(
         "**GROQ_API_KEY is not set.** Add it to a `.env` file locally, or to the app's "
-        "Secrets on Streamlit Cloud. Get a key at https://console.groq.com."
+        "Secrets on Streamlit Cloud. Get a key at https://console.groq.com.",
+        icon=":material/key:",
     )
     st.stop()
 
 if df is None:
-    st.title("Ask your data anything")
     st.markdown(
-        "Upload a CSV in the sidebar, then ask a question in plain English. "
-        "You'll get the pandas query, one or more interactive charts, and a short insight.\n\n"
-        "**Try things like**\n"
-        "- *average salary by department*\n"
-        "- *monthly revenue trend as a line chart*\n"
-        "- *give me a complete workforce analysis: attrition by department, "
-        "salary distribution, and a correlation heatmap*"
+        """
+<div class="pulse-hero">
+  <h1>Ask your data anything.</h1>
+  <p>Drop in a CSV and ask questions in plain English. PULSE writes the pandas query,
+  picks the right chart, and explains what it found.</p>
+</div>
+<div class="pulse-features">
+  <div class="pulse-feature"><b>PLAIN ENGLISH → PANDAS</b>
+    <span>Every answer comes with the exact query that produced it.</span></div>
+  <div class="pulse-feature"><b>AUTO DASHBOARDS</b>
+    <span>Ask for several things at once and get a grid of charts plus one summary.</span></div>
+  <div class="pulse-feature"><b>SANDBOXED</b>
+    <span>Generated code is checked against an allow-list before it ever runs.</span></div>
+</div>
+""",
+        unsafe_allow_html=True,
     )
+    uploaded = st.file_uploader("Upload a CSV (up to 200 MB)", type=["csv"], key="uploader")
+    if uploaded is not None and uploaded.file_id != st.session_state.upload_error:
+        with st.spinner("Processing file..."):
+            try:
+                st.session_state.df = parse_csv(uploaded.getvalue())
+                st.session_state.filename = uploaded.name
+                st.session_state.messages = []
+                st.rerun()
+            except CsvError as exc:
+                st.session_state.upload_error = uploaded.file_id
+                st.session_state.upload_error_text = str(exc)
+    if uploaded is not None and st.session_state.upload_error == uploaded.file_id:
+        st.error(st.session_state.upload_error_text, icon=":material/error:")
     st.stop()
 
-with st.expander("Data preview", expanded=not st.session_state.messages):
+# Data loaded
+
+numeric_cols, category_cols, date_cols = column_kinds(df)
+
+with st.sidebar:
+    st.markdown(
+        f'<div class="pulse-file"><b>{html.escape(st.session_state.filename)}</b>'
+        f"<span>{len(df):,} rows × {df.shape[1]} columns</span></div>",
+        unsafe_allow_html=True,
+    )
+    st.button("Upload a different file", icon=":material/upload_file:", on_click=reset_file, width="stretch")
+    if st.session_state.messages:
+        st.button(
+            "Clear chat", icon=":material/delete_sweep:", width="stretch",
+            on_click=lambda: st.session_state.update(messages=[]),
+        )
+    st.markdown('<div class="pulse-section">Columns</div>', unsafe_allow_html=True)
+    st.dataframe(
+        pd.DataFrame({"column": df.columns, "type": df.dtypes.astype(str).values}),
+        hide_index=True, width="stretch",
+    )
+
+stats = st.columns(4)
+stats[0].metric("Rows", f"{len(df):,}")
+stats[1].metric("Columns", df.shape[1])
+stats[2].metric("Numeric", len(df.select_dtypes("number").columns))
+stats[3].metric("Missing cells", f"{df.isna().mean().mean():.1%}")
+
+with st.expander("Data preview", icon=":material/table:", expanded=not st.session_state.messages):
     st.dataframe(df.head(20), hide_index=True)
+
+if not st.session_state.messages:
+    ideas = suggested_questions(df)
+    if ideas:
+        st.markdown('<div class="pulse-section">Try asking</div>', unsafe_allow_html=True)
+        cols = st.columns(2, gap="small")
+        for i, idea in enumerate(ideas):
+            cols[i % 2].button(idea, key=f"suggest-{i}", on_click=ask, args=(idea,), width="stretch")
 
 for index, message in enumerate(st.session_state.messages):
     render_message(message, index)
 
-question = st.chat_input("Ask about your data...", max_chars=MAX_QUESTION_CHARS)
-if question and question.strip():
+typed = st.chat_input("Ask about your data...", max_chars=MAX_QUESTION_CHARS)
+question = (typed or st.session_state.pop("pending_question", None) or "").strip()
+if question:
     new_index = len(st.session_state.messages)
-    st.session_state.messages.append(run_query(df, question.strip(), new_index))
+    st.session_state.messages.append(run_query(df, question, new_index))
+    st.rerun()  # re-render through render_message so the suggestions/preview collapse

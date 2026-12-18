@@ -6,11 +6,20 @@ maxUploadSize = 200
 [browser]
 gatherUsageStats = false
 
-# Mirrors the chart palette in charter.py.
+# Mirrors the chart palette in charter.py; finer styling lives in assets/pulse.css.
 [theme]
 base = "dark"
-primaryColor = "#2E86AB"
+primaryColor = "#4FD1C5"
 backgroundColor = "#0F1923"
-secondaryBackgroundColor = "#111E2A"
-textColor = "#E0E0E0"
-font = "monospace"
+secondaryBackgroundColor = "#131F2B"
+textColor = "#EDF2F7"
+borderColor = "#1C2733"
+showWidgetBorder = true
+baseRadius = "0.75rem"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+
+[theme.sidebar]
+backgroundColor = "#0B141D"
+secondaryBackgroundColor = "#131F2B"
