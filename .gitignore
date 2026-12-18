@@ -1,11 +1,13 @@
-.claude/
-backend/.env
-frontend/.env
-backend/.venv/
-backend/venv/
+# Secrets — never commit
+.env
+.streamlit/secrets.toml
+
+# Python
+.venv/
 venv/
-backend/__pycache__/
-backend/**/__pycache__/
+backend/.venv/
+__pycache__/
 *.pyc
-frontend/node_modules/
-frontend/dist/
+
+# Tooling
+.claude/

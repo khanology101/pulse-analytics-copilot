@@ -1,0 +1,16 @@
+[server]
+# MB. Free Streamlit Cloud has ~1 GB RAM and a CSV takes several times its
+# file size once loaded into pandas, so don't raise this much further there.
+maxUploadSize = 200
+
+[browser]
+gatherUsageStats = false
+
+# Mirrors the chart palette in charter.py.
+[theme]
+base = "dark"
+primaryColor = "#2E86AB"
+backgroundColor = "#0F1923"
+secondaryBackgroundColor = "#111E2A"
+textColor = "#E0E0E0"
+font = "monospace"

@@ -108,13 +108,7 @@ def generate_pandas_code(df: pd.DataFrame, question: str) -> str:
     return _strip_code_fences(response.content)
 
 
-# ---------------------------------------------------------------------------
-# Question splitting — a question that asks for several distinct analyses
-# ("attrition by department, salary distribution, and a correlation heatmap")
-# becomes several standalone sub-questions, each answered with its own
-# pandas expression and chart. A single-focus question splits into a list
-# of exactly one (itself, unchanged).
-# ---------------------------------------------------------------------------
+# Question splitting
 
 SPLIT_SYSTEM_PROMPT = f"""You split a user's data question into the distinct analyses it's asking for.
 
@@ -273,9 +267,7 @@ def safe_execute(code: str, df: pd.DataFrame) -> Any:
     return eval(compiled, {"__builtins__": _SAFE_BUILTINS}, namespace)  # noqa: S307
 
 
-# ---------------------------------------------------------------------------
 # Insight generation (streamed)
-# ---------------------------------------------------------------------------
 
 INSIGHT_SYSTEM_PROMPT = """You are a sharp business analyst. You'll be given a question and one or \
 more labeled results. In plain English, summarize what the result(s) show and call out the most \

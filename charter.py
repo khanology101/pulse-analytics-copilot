@@ -1,27 +1,19 @@
 """Turn a pandas query result (DataFrame / Series / scalar) into a themed
 Plotly figure, auto-picking a chart type from the shape of the data.
 
-Two public entry points:
-- `build_chart(result, question)` -> JSON str, used by main.py's SSE stream.
-- `generate_chart(df, chart_type, title, x_col, y_col)` -> dict (`fig.to_dict()`),
-  for callers that want the figure as a plain object (e.g. a REST response).
-`get_chart_type_label(df)` exposes the auto-selection's pick as a display string.
+Public entry point: `generate_chart(result, ...)` -> `plotly.graph_objects.Figure`.
 """
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
 import pandas as pd
 import plotly.graph_objects as go
-import plotly.io as pio
 
-# ---------------------------------------------------------------------------
-# Theme — Bloomberg-terminal-style dark theme. Every chart goes through
-# _apply_theme() before being handed back, so this is the single source of
-# truth for colors/fonts across all chart types.
-# ---------------------------------------------------------------------------
+# Theme: every chart goes through _apply_theme() before being handed back, so
+# this is the single source of truth for colors/fonts across all chart types.
+# .streamlit/config.toml mirrors these colors for the surrounding page.
 BG = "#0F1923"
 PAPER = "#111E2A"
 GRID = "rgba(31, 78, 121, 0.3)"  # #1F4E79 @ 30% opacity
@@ -47,18 +39,6 @@ QUESTION_TYPE_HINTS: list[tuple[str, tuple[str, ...]]] = [
     ("bar", (r"\bbar chart\b", r"\bbar graph\b")),
 ]
 
-LABELS = {
-    "bar": "Bar Chart",
-    "line": "Line Chart",
-    "donut": "Donut Chart",
-    "histogram": "Histogram",
-    "scatter": "Scatter Plot",
-    "box": "Box Plot",
-    "heatmap": "Heatmap",
-    "grouped_bar": "Grouped Bar Chart",
-    "empty": "No Data",
-}
-
 TYPE_ALIASES = {
     "pie": "donut", "pie chart": "donut", "donut chart": "donut",
     "bar chart": "bar", "barchart": "bar",
@@ -71,10 +51,9 @@ TYPE_ALIASES = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Color helpers — cyan-to-amber gradient, generated on demand for however
+# Cyan-to-amber gradient, generated on demand for however
 # many series/slices/groups a chart needs.
-# ---------------------------------------------------------------------------
+
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     h = hex_color.lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
@@ -96,9 +75,8 @@ def _gradient_colors(n: int) -> list[str]:
     ]
 
 
-# ---------------------------------------------------------------------------
 # Data shape helpers
-# ---------------------------------------------------------------------------
+
 def _to_dataframe(result: Any) -> pd.DataFrame:
     if isinstance(result, pd.DataFrame):
         return result
@@ -158,9 +136,8 @@ def _is_pseudo_category(series: pd.Series, n_rows: int) -> bool:
     return nunique <= MAX_PSEUDO_CATEGORY_VALUES and nunique == n_rows
 
 
-# ---------------------------------------------------------------------------
 # Auto-selection
-# ---------------------------------------------------------------------------
+
 def _auto_select_chart_type(df: pd.DataFrame) -> str:
     if df is None or df.empty:
         return "empty"
@@ -196,12 +173,6 @@ def _auto_select_chart_type(df: pd.DataFrame) -> str:
     return "bar"
 
 
-def get_chart_type_label(df: pd.DataFrame) -> str:
-    """Auto-selected chart type as a display string, for the frontend to show."""
-    chart_type = _auto_select_chart_type(_to_dataframe(df))
-    return LABELS.get(chart_type, chart_type.replace("_", " ").title())
-
-
 def _normalize_type(chart_type: str) -> str:
     key = " ".join(str(chart_type).strip().lower().replace("-", " ").replace("_", " ").split())
     return TYPE_ALIASES.get(key, key.replace(" ", "_"))
@@ -231,10 +202,10 @@ def _can_render_type(chart_type: str, numeric_cols: list[str], category_cols: li
     return True  # bar / line / grouped_bar all degrade gracefully
 
 
-# ---------------------------------------------------------------------------
-# Chart builders — every builder takes the same signature so the dispatch
+# Chart builders, every builder takes the same signature so the dispatch
 # table below can call any of them uniformly, and returns an untheme'd Figure.
-# ---------------------------------------------------------------------------
+
+
 def _empty_chart(message: str) -> go.Figure:
     fig = go.Figure()
     fig.add_annotation(text=message, showarrow=False, xref="paper", yref="paper", x=0.5, y=0.5, font=dict(size=15, color=TEXT))
@@ -395,9 +366,8 @@ _BUILDERS = {
 }
 
 
-# ---------------------------------------------------------------------------
 # Theme application
-# ---------------------------------------------------------------------------
+
 def _apply_theme(fig: go.Figure, title: str = "") -> go.Figure:
     layout_kwargs = dict(
         paper_bgcolor=PAPER,
@@ -430,21 +400,19 @@ def _build_figure(df: pd.DataFrame, chart_type: str, x_col: str | None, y_col: s
     return builder(df, numeric_cols, category_cols, datetime_cols, x_col, y_col)
 
 
-# ---------------------------------------------------------------------------
 # Public API
-# ---------------------------------------------------------------------------
+
 def generate_chart(
-    df: pd.DataFrame, chart_type: str = "auto", title: str = "",
-    x_col: str = None, y_col: str = None, question: str = "",
-) -> dict:
-    """Build a themed Plotly figure and return it as a dict (`fig.to_dict()`),
-    ready to send to the React frontend for rendering with Plotly.js.
+    result: Any, chart_type: str = "auto", title: str = "",
+    x_col: str | None = None, y_col: str | None = None, question: str = "",
+) -> go.Figure:
+    """Build a themed Plotly figure from a query result (DataFrame, Series or scalar).
 
     `question` is optional: when `chart_type` is left as "auto", an explicit
     chart-type word/phrase in the question (e.g. "pie chart") overrides the
     auto-picked type, provided the data can actually support it.
     """
-    df = _to_dataframe(df)
+    df = _to_dataframe(result)
     resolved_type = chart_type
 
     if (not chart_type or chart_type == "auto") and question and not df.empty:
@@ -455,14 +423,4 @@ def generate_chart(
                 resolved_type = hint
 
     fig = _build_figure(df, resolved_type, x_col, y_col)
-    fig = _apply_theme(fig, title)
-    # `fig.to_dict()` leaves non-numeric arrays (e.g. string category labels)
-    # as raw numpy ndarrays, which stdlib `json.dumps` can't serialize — only
-    # numeric traces get Plotly's safe binary-array treatment. Round-tripping
-    # through Plotly's own encoder guarantees a fully plain-JSON-safe dict.
-    return json.loads(pio.to_json(fig))
-
-
-def build_chart(result: Any, question: str = "") -> str:
-    """Returns a Plotly figure serialized as JSON (ready to embed in an SSE payload)."""
-    return json.dumps(generate_chart(result, question=question))
+    return _apply_theme(fig, title)
